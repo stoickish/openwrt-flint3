@@ -31,9 +31,11 @@ Signed-off-by: Jeff Johnson <jeff.johnson@oss.qualcomm.com>
  drivers/net/wireless/ath/ath12k/wmi.c | 8 +++++---
  1 file changed, 5 insertions(+), 3 deletions(-)
 
+diff --git a/drivers/net/wireless/ath/ath12k/wmi.c b/drivers/net/wireless/ath/ath12k/wmi.c
+index e9e7566e0f69..d5160af60e00 100644
 --- a/drivers/net/wireless/ath/ath12k/wmi.c
 +++ b/drivers/net/wireless/ath/ath12k/wmi.c
-@@ -4754,14 +4754,16 @@ static int ath12k_wmi_mac_phy_caps_parse
+@@ -4774,14 +4774,16 @@ static int ath12k_wmi_mac_phy_caps_parse(struct ath12k_base *soc,
  	if (svc_rdy_ext->n_mac_phy_caps >= svc_rdy_ext->tot_phy_id)
  		return -ENOBUFS;
  
@@ -53,3 +55,6 @@ Signed-off-by: Jeff Johnson <jeff.johnson@oss.qualcomm.com>
  	memcpy(svc_rdy_ext->mac_phy_caps + svc_rdy_ext->n_mac_phy_caps, ptr, len);
  	svc_rdy_ext->n_mac_phy_caps++;
  	return 0;
+-- 
+2.53.0
+
