@@ -21,8 +21,8 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 
 --- a/drivers/remoteproc/qcom_q6v5_wcss_sec.c
 +++ b/drivers/remoteproc/qcom_q6v5_wcss_sec.c
-@@ -3,12 +3,16 @@
-  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+@@ -6,13 +6,17 @@
+  * Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
   */
  #include <linux/clk.h>
 +#include <linux/elf.h>
@@ -30,6 +30,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  #include <linux/firmware/qcom/qcom_scm.h>
  #include <linux/io.h>
  #include <linux/mailbox_client.h>
+ #include <linux/mailbox/tmelcom-qmp.h>
  #include <linux/of_reserved_mem.h>
  #include <linux/platform_device.h>
 +#include <linux/slab.h>
@@ -38,9 +39,9 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  
  #include "qcom_common.h"
  #include "qcom_q6v5.h"
-@@ -17,6 +21,12 @@
- #define WCSS_CRASH_REASON		421
- #define WCSS_SMEM_HOST			1
+@@ -53,6 +57,29 @@
+ 	bool use_tmelcom;
+ };
  
 +#define WCSS_BOOTARGS_SMEM_SIZE		4096
 +#define WCSS_BOOTARGS_VERSION		2
@@ -48,13 +49,6 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
 +#define WCSS_USERPD_FIRST_PID		2
 +#define WCSS_USERPD_MAX			16
 +
- #define WCSS_PAS_ID			0x6
- #define MPD_WCSS_PAS_ID			0xd
- 
-@@ -40,6 +50,23 @@ struct wcss_data {
- 	bool auto_boot;
- };
- 
 +struct wcss_bootargs_header {
 +	__le16 version;
 +	__le16 data_len;
@@ -75,7 +69,7 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  static int wcss_sec_start(struct rproc *rproc)
  {
  	struct wcss_sec *wcss = rproc->priv;
-@@ -107,12 +134,121 @@ static void *wcss_sec_da_to_va(struct rp
+@@ -137,6 +164,109 @@
  	return wcss->mem_region + offset;
  }
  
@@ -185,18 +179,17 @@ Signed-off-by: JiaY-shi <shi05275@163.com>
  static int wcss_sec_load(struct rproc *rproc, const struct firmware *fw)
  {
  	struct wcss_sec *wcss = rproc->priv;
- 	struct device *dev = wcss->dev;
- 	int ret;
+@@ -144,6 +274,10 @@
+ 	const struct firmware *fw_hdl;
+ 	int i, ret;
  
 +	ret = wcss_sec_prepare_userpd_bootargs(rproc);
-+	if (ret) {
-+		dev_err(dev, "failed to prepare UserPD bootargs: %d\n", ret);
++	if (ret)
 +		return ret;
-+	}
 +
- 	ret = qcom_mdt_load(dev, fw, rproc->firmware, wcss->desc->pasid, wcss->mem_region,
- 			    wcss->mem_phys, wcss->mem_size, &wcss->mem_reloc);
- 	if (ret)
+ 	if (wcss->desc->use_tmelcom) {
+ 		wcss->metadata = qcom_mdt_read_metadata(fw, &wcss->metadata_len,
+ 							rproc->firmware, wcss->dev);
 --- a/drivers/soc/qcom/mdt_loader.c
 +++ b/drivers/soc/qcom/mdt_loader.c
 @@ -139,6 +139,45 @@ ssize_t qcom_mdt_get_size(const struct f
