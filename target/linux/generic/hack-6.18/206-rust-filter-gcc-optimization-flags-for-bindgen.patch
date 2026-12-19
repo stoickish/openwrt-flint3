@@ -1,0 +1,32 @@
+Subject: [PATCH] rust: keep GCC-only optimizations out of bindgen and format bindings
+
+OpenWrt passes CONFIG_EXTRA_OPTIMIZATION through KCFLAGS. With GCC
+as the kernel compiler, bindgen still uses libclang to parse headers.
+It rejects these GCC optimization switches before generating the
+kernel, helper and UAPI bindings.
+
+Extend the existing GCC-only filter for bindgen. Keep the original
+flags for C compilation and preserve all target and ABI options.
+
+OpenWrt's prebuilt Rust toolchain does not provide rustfmt. Unformatted
+bindings prevent the anchored substitutions below from applying the
+CFI type annotations. Use the prettyplease formatter built into
+OpenWrt's bindgen CLI to make the output independent of host tools.
+
+---
+--- a/rust/Makefile
++++ b/rust/Makefile
+@@ -298,4 +298,6 @@
+ 	-fno-inline-functions-called-once -fsanitize=bounds-strict \
+ 	-fstrict-flex-arrays=% -fmin-function-alignment=% \
++	-fgraphite-identity -floop-nest-optimize \
++	-fdevirtualize-at-ltrans -fipa-pta \
+ 	-fzero-init-padding-bits=% -mno-fdpic \
+ 	--param=% --param asan-% -fno-isolate-erroneous-paths-dereference
+@@ -359,5 +361,5 @@
+ quiet_cmd_bindgen = BINDGEN $@
+       cmd_bindgen = \
+-	$(BINDGEN) $< $(bindgen_target_flags) --rust-target 1.68 \
++	$(BINDGEN) $< $(bindgen_target_flags) --rust-target 1.68 --formatter=prettyplease \
+ 		--use-core --with-derive-default --ctypes-prefix ffi --no-layout-tests \
+ 		--no-debug '.*' --enable-function-attribute-detection \
