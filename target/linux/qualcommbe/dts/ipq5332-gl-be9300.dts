@@ -533,6 +533,12 @@
 };
 
 &usb {
+	assigned-clocks = <&gcc GCC_USB0_MASTER_CLK>,
+			  <&gcc GCC_USB0_MOCK_UTMI_CLK>,
+			  <&gcc GCC_USB0_AUX_CLK>,
+			  <&gcc GCC_USB0_LFPS_CLK>;
+	assigned-clock-rates = <133330000>, <60000000>, <2000000>, <25000000>;
+	dr_mode = "host";
 	pinctrl-0 = <&usb_pins>;
 	pinctrl-names = "default";
 
@@ -540,6 +546,7 @@
 };
 
 &usbphy0 {
+	vdd-supply = <&usb_vbus_5v>;
 	status = "okay";
 };
 
@@ -627,6 +634,8 @@
 	wake-gpios = <&tlmm 48 GPIO_ACTIVE_LOW>;
 
 	pcie@0 {
+		bus-range = <0x01 0xff>;
+
 		/*
 		 * QCN9274/QCN6274 dualmac package: MAC0 = 5 GHz,
 		 * MAC1 = 6 GHz. OTP board-id is unprovisioned (0xff), so

@@ -1,0 +1,15 @@
+Subject: [PATCH] arm64: dts: qcom: ipq5332: add reset to SDHC
+
+The GL-BE9300 reports an SDHCI reset timeout during probe, before the
+eMMC card is enumerated. As on IPQ9574, describe the SDCC block reset
+so sdhci-msm can reset the controller before issuing a software reset
+and avoid relying on the state left by the bootloader.
+
+--- a/arch/arm64/boot/dts/qcom/ipq5332.dtsi
++++ b/arch/arm64/boot/dts/qcom/ipq5332.dtsi
+@@ -490,4 +490,5 @@
+ 				 <&xo_board>;
+ 			clock-names = "iface", "core", "xo";
++			resets = <&gcc GCC_SDCC_BCR>;
+ 			status = "disabled";
+ 		};
