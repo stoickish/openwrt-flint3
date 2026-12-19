@@ -1,0 +1,70 @@
+Subject: [PATCH] usb: dwc3: match the Flint 3 host reference timing at 60 MHz
+
+The IPQ5332 glue owns the clocks. The DWC3 core on the GL-BE9300
+receives neither a ref clock nor a period and leaves the controller
+programmed for 19.2 MHz. USB 2 devices fail enumeration with -EPROTO.
+
+Apply the GL.iNet 4.10.3 timing fields during core initialization,
+including reinitialization after reset. Keep unrelated bits intact.
+Leave explicit reference clocks and periods to the generic code.
+
+Reference: QSDK NHSS.QSDK.12.5.r6 drivers/usb/dwc3/core.c
+---
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -394,7 +394,44 @@
+ 		dwc3_writel(dwc, DWC3_GFLADJ, reg);
+ 	}
+ }
++
++/*
++ * GL-BE9300 firmware 4.10.3 programs a 16 ns reference period and
++ * GFLADJ adjustment 0x049459 for the 60 MHz mock UTMI clock. The truncated
++ * period alone would imply 62.5 MHz and lose the fractional adjustment.
++ */
++static void dwc3_flint3_ref_clk_period(struct dwc3 *dwc)
++{
++	struct clk *clk;
++	unsigned long rate;
++	u32 reg;
+
++	clk = clk_get(dwc->dev, "mock_utmi");
++	if (IS_ERR(clk)) {
++		dev_warn(dwc->dev, "cannot get mock UTMI clock: %pe\n", clk);
++		return;
++	}
++	rate = clk_get_rate(clk);
++	clk_put(clk);
++	if (rate != 60000000) {
++		dev_warn(dwc->dev, "skipping Flint 3 USB timing at %lu Hz\n", rate);
++		return;
++	}
++
++	reg = dwc3_readl(dwc, DWC3_GUCTL);
++	reg &= ~DWC3_GUCTL_REFCLKPER_MASK;
++	reg |= FIELD_PREP(DWC3_GUCTL_REFCLKPER_MASK, 16);
++	dwc3_writel(dwc, DWC3_GUCTL, reg);
++
++	reg = dwc3_readl(dwc, DWC3_GFLADJ);
++	reg &= ~(DWC3_GFLADJ_REFCLK_FLADJ_MASK | DWC3_GFLADJ_240MHZDECR |
++		 DWC3_GFLADJ_240MHZDECR_PLS1 | DWC3_GFLADJ_30MHZ_SDBND_SEL);
++	reg |= FIELD_PREP(DWC3_GFLADJ_REFCLK_FLADJ_MASK, 5209) |
++	       FIELD_PREP(DWC3_GFLADJ_240MHZDECR, 4) |
++	       DWC3_GFLADJ_REFCLK_LPM_SEL;
++	dwc3_writel(dwc, DWC3_GFLADJ, reg);
++}
++
+ /**
+  * dwc3_ref_clk_period - Reference clock period configuration
+  *		Default reference clock period depends on hardware
+@@ -420,6 +457,10 @@
+ 		period = dwc->ref_clk_per;
+ 		rate = NSEC_PER_SEC / period;
+ 	} else {
++		if (dwc->dr_mode == USB_DR_MODE_HOST && dwc->dev->of_node &&
++		    of_device_is_compatible(dwc->dev->of_node, "qcom,ipq5332-dwc3") &&
++		    of_machine_is_compatible("gl.inet,gl-be9300"))
++			dwc3_flint3_ref_clk_period(dwc);
+ 		return;
+ 	}
+
