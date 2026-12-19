@@ -1,0 +1,120 @@
+Subject: [PATCH] usb: qualcomm: match Flint 3 high-speed PHY setup
+
+On GL-BE9300, USB 2 high-speed devices can fail with -EPROTO during
+enumeration while SuperSpeed works. Follow the GL.iNet 4.10.3 M31
+sequence by waiting for the last TX setting before releasing POR.
+
+Keep QSCRATCH access in dwc3-qcom. Drive the high-speed session-valid
+input before selecting it on this fixed host. The existing peripheral
+override would also change the SuperSpeed lane power indication.
+Reapply after clock gating and undo only our bits on failure or removal.
+
+Reference: QSDK NHSS.QSDK.12.5.r6 drivers/usb/phy/phy-qca-m31.c
+---
+--- a/drivers/phy/qualcomm/phy-qcom-m31.c
++++ b/drivers/phy/qualcomm/phy-qcom-m31.c
+@@ -212,6 +212,8 @@
+ {
+ 	struct m31usb_phy *qphy = phy_get_drvdata(phy);
+ 	const struct m31_phy_regs *regs = qphy->regs;
++	bool flint3 = regs == m31_ipq5332_regs &&
++		      of_machine_is_compatible("gl.inet,gl-be9300");
+ 	int i, ret;
+ 
+ 	ret = regulator_enable(qphy->vreg);
+@@ -241,9 +243,17 @@
+ 
+ 	/* Turn on phy ref clock */
+ 	for (i = 0; i < qphy->nregs; i++) {
++		u32 delay = regs[i].delay;
++
++		/* Flint 3 lets the final TX current setting settle before POR release. */
++		if (flint3 && regs[i].off == USB2PHY_USB_PHY_M31_XCFGI_5)
++			delay = 0;
++		if (flint3 && regs[i].off == USB2PHY_USB_PHY_M31_XCFGI_9)
++			delay = 4;
++
+ 		writel(regs[i].val, qphy->base + regs[i].off);
+-		if (regs[i].delay)
+-			udelay(regs[i].delay);
++		if (delay)
++			udelay(delay);
+ 	}
+ 
+ 	return 0;
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -83,6 +83,8 @@
+ 	u8			num_ports;
+ 
+ 	enum usb_dr_mode	mode;
++	bool			force_hs_vbus;
++	u32			saved_hs_vbus;
+ 	bool			is_suspended;
+ 	bool			pm_suspended;
+ 	struct icc_path		*icc_path_ddr;
+@@ -133,6 +135,26 @@
+ 		dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_HS_PHY_CTRL,
+ 				  UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL);
+ 	}
++}
++
++static void dwc3_qcom_set_host_hs_vbus(struct dwc3_qcom *qcom)
++{
++	if (!qcom->force_hs_vbus)
++		return;
++
++	/* Drive VBUS valid before selecting it. Leave SS lane power alone. */
++	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_HS_PHY_CTRL,
++			  UTMI_OTG_VBUS_VALID);
++	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_HS_PHY_CTRL,
++			  SW_SESSVLD_SEL);
++}
++
++static void dwc3_qcom_restore_host_hs_vbus(struct dwc3_qcom *qcom)
++{
++	if (qcom->force_hs_vbus)
++		dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_HS_PHY_CTRL,
++				  (UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL) &
++				  ~qcom->saved_hs_vbus);
+ }
+ 
+ static int dwc3_qcom_interconnect_enable(struct dwc3_qcom *qcom)
+@@ -395,6 +417,8 @@
+ 	if (ret)
+ 		dev_warn(qcom->dev, "failed to enable interconnect: %d\n", ret);
+ 
++	dwc3_qcom_set_host_hs_vbus(qcom);
++
+ 	/* Clear existing events from PHY related to L2 in/out */
+ 	for (i = 0; i < qcom->num_ports; i++) {
+ 		dwc3_qcom_setbits(qcom->qscratch_base,
+@@ -729,6 +753,12 @@
+ 
+ 	if (qcom->mode == USB_DR_MODE_HOST) {
+ 		qcom->current_role = USB_ROLE_HOST;
++		if (of_machine_is_compatible("gl.inet,gl-be9300") &&
++		    of_device_is_compatible(dev->of_node, "qcom,ipq5332-dwc3")) {
++			qcom->force_hs_vbus = true;
++			qcom->saved_hs_vbus = readl(qcom->qscratch_base + QSCRATCH_HS_PHY_CTRL);
++			dwc3_qcom_set_host_hs_vbus(qcom);
++		}
+ 	} else if (qcom->mode == USB_DR_MODE_PERIPHERAL) {
+ 		qcom->current_role = USB_ROLE_DEVICE;
+ 		dwc3_qcom_vbus_override_enable(qcom, true);
+@@ -766,6 +796,7 @@
+ remove_core:
+ 	dwc3_core_remove(&qcom->dwc);
+ clk_disable:
++	dwc3_qcom_restore_host_hs_vbus(qcom);
+ 	clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
+ 
+ 	return ret;
+@@ -780,6 +811,7 @@
+ 		return;
+ 
+ 	dwc3_core_remove(&qcom->dwc);
++	dwc3_qcom_restore_host_hs_vbus(qcom);
+ 	clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
+ 	dwc3_qcom_interconnect_exit(qcom);
+ 	dwc3_qcom_usb_mux_setup(qcom, false);
